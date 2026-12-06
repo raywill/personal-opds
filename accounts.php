@@ -228,6 +228,8 @@ function disableAccount(string $name,?string $actor=null,?string $passwordVersio
             stateUpdate('shares',static function (&$shares) use ($own) {
                 foreach ($shares as &$share) if (shareLibraryId($share)===$own) $share['revoked']??=time();
             });
+            $rows[$own]=libraryPersisted(libraryInfo($own,$rows,$users));
+            $rows[$own]['book_share_epoch']=bin2hex(random_bytes(16));
             libraryAudit($rows,'account.disabled',$actor??'site-operator','',['member'=>$name]);
             stateWrite('libraries',$rows);
             $users[$name]['state']='disabled';

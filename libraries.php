@@ -193,7 +193,7 @@ function libraryMemberChange(string $id,string $actor,string $member,string $act
     });
 }
 
-function libraryPersisted(array $row): array { return array_intersect_key($row,array_flip(['title','members','tokens','invites','invite_history','archived','quota_bytes','quota_files'])); }
+function libraryPersisted(array $row): array { return array_intersect_key($row,array_flip(['title','members','tokens','invites','invite_history','archived','book_share_epoch','quota_bytes','quota_files'])); }
 
 // Keep the old admin-only constraint for pre-upgrade whole-library tokens.
 function agentTokenNeedsAdmin(array $token): bool
@@ -354,6 +354,7 @@ function librarySettings(string $id,string $actor,string $action,string $title='
                 stateUpdate('users',static function (&$users) use ($row) { unset($users[$row['legacy']]['token']); });
             }
             $row['archived']=time();
+            $row['book_share_epoch']=bin2hex(random_bytes(16));
             $row['tokens']=[];
             foreach (array_keys($row['invites']??[]) as $member) {
                 invitationFinished($row,(string)$member,$row['invites'][$member]['expires']<=time()?'expired':'revoked');

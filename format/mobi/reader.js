@@ -34,7 +34,8 @@ export async function openReader(cfg){
                 if(data.ok)item.resolve(data.value);
                 else {
                     const message=data.status===401?cfg.signedOut:data.status===403?cfg.denied
-                        :data.status===409?cfg.changed:data.status!==null?cfg.failed:cfg.unsupported;
+                        :data.status===409?cfg.changed:data.status===410?cfg.shareExpired
+                        :data.status!==null?cfg.failed:cfg.unsupported;
                     item.reject(new Error(message||cfg.failed));
                 }
             };

@@ -5,6 +5,13 @@
  const vp=$('viewport'), book=$('book'), status=$('status'), more=$('continue');
  const progress=$('progress');
  const toc=$('toc'), contents=$('contents');
+ if(cfg.shareRemainingMs!==undefined){
+     const expires=Date.now()+cfg.shareRemainingMs;
+     const reloadExpired=()=>{if(Date.now()>=expires)location.reload();};
+     setTimeout(()=>location.reload(),cfg.shareRemainingMs);
+     window.addEventListener('pageshow',reloadExpired);
+     document.addEventListener('visibilitychange',reloadExpired);
+ }
  const prefix='personal-opds:reader:v1:'+location.pathname+':'+cfg.profile+':';
  const prefsKey=prefix+'settings', posKey=prefix+cfg.book;
  const read=key=>{try{return JSON.parse(localStorage.getItem(key))||{};}catch{return {};}};

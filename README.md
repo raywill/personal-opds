@@ -193,6 +193,14 @@ The Node 20+ integration test uses OpenSSL CLI, a temporary private data directo
 
 Apache License 2.0.
 
+### Share a book for online reading
+
+In the book’s **⋯** menu, choose **Share for online reading** and copy the link.
+Library owners and library admins can share books available in the online reader.
+Anyone with the link can open that book in a browser without signing in. The link
+expires seven days after creation. Private books and books in private folders
+cannot be shared. Moving, renaming or replacing the file makes the link unavailable.
+
 ### Read EPUB and TXT in the browser
 
 Click the book title in the web library to open `preview.php`. The reader opens the current EPUB chapter or a bounded TXT segment rather than downloading the full book. In EPUB, the floating **Contents** button opens a chapter drawer on the left, centered on your current chapter or subsection. Click the backdrop to close it and keep scrolling. The header hides when you scroll down; tap the reading area or scroll back to the top to show it again. EPUB contents are available on demand; book scripts, CSS and remote resources are not loaded. TXT scrolls continuously: nearby text loads in the background, and the floating **Go to position** button lets you jump by percentage or return to the beginning. TXT supports UTF‑8 and GB18030/GBK (choose the encoding in Reading settings if automatic detection is incorrect).

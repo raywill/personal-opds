@@ -168,7 +168,7 @@ try{
  const translationKeys=[...dictionary.matchAll(/^  '((?:[^'\\]|\\.)*)' =>/gm)].map(m=>m[1]);
  const uniqueKeys=new Set(translationKeys);
  assert.equal(uniqueKeys.size,translationKeys.length,'Duplicate translation entries');
- for(const source of ['tools/install.template.php','bootstrap.php','up.php','accounts.php','catalogue.php','index.php','api.php','upload-common.php','security.php','libraries.php','privacy.php','library-controls.php','advanced-settings.php','site-link-settings.php','preview.php','reader-content.php']){
+ for(const source of ['tools/install.template.php','bootstrap.php','up.php','accounts.php','catalogue.php','index.php','api.php','upload-common.php','security.php','libraries.php','privacy.php','library-controls.php','advanced-settings.php','site-link-settings.php','preview.php','book-share.php','reader-content.php']){
    for(const [,label] of fs.readFileSync(path.join(project,source),'utf8').matchAll(/\b(?:tr|tr_html|reject|RequestError)\('((?:[^'\\]|\\.)*)'/g))
      assert(uniqueKeys.has(label),`Missing Chinese translation in ${source}: ${label}`);
  }
@@ -454,6 +454,16 @@ try{
   assert.equal((await request(source,{headers:{cookie:''}})).status,401);
   assert.equal((await request(source,{headers:{cookie:'',...auth('alice',password)}})).status,401);
   assert.equal((await request(source,{headers:{cookie:'',authorization:'Bearer '+aliceToken}})).status,401);
+  const mobiShare=await ui({action:'book_share',library:'p-alice',file:filename});
+  assert.equal(mobiShare.status,200,mobiShare.text);
+  const mobiGuest=await request(mobiShare.json.url,{headers:{cookie:''}});
+  assert.equal(mobiGuest.status,200);
+  const sharedVersion=mobiGuest.text.match(/version=([a-f0-9]{64})/)[1];
+  const sharedRange=await request(mobiShare.json.url+'&version='+sharedVersion+'&source=1',{
+   headers:{cookie:'',Range:'bytes=0-60'},
+  });
+  assert.equal(sharedRange.status,206);
+  assert.deepEqual(sharedRange.bytes,valid.subarray(0,61));
   if(process.env.CHROME_BIN&&process.env.PLAYWRIGHT_MODULE){
    const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
    const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});
@@ -1548,6 +1558,7 @@ try{
  restoreSession(bobSession);
  assert.equal((await ui({action:'invite_accept',target_library:family})).status,303);
  assert.equal((await request(libraryWeb(family,{dir:'Legacy upgrade',download:'same.txt'}))).text,'only in shared library');
+ assert.equal((await ui({action:'book_share',library:family,dir:'Legacy upgrade',file:'same.txt'})).status,403);
  if (process.env.CHROME_BIN && process.env.PLAYWRIGHT_MODULE) {
    const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
    const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--no-sandbox']});
@@ -2060,6 +2071,56 @@ try{
  assert.equal((await request(previewURL('../private.txt'))).status,400);
  assert.equal((await request(previewURL('readable.epub',{version:'bad',part:0}))).status,409);
  assert.match((await request(shelfURL)).text,/class="book-name" href="preview\.php/);
+ const sharePage=await request(shelfURL);
+ assert.match(sharePage.text,/data-book-share/);
+ const shareForm={action:'book_share',csrf:csrf(sharePage),library:'p-alice',dir,file:'readable.epub'};
+ const created=await post('up.php',shareForm);
+ assert.equal(created.status,200,created.text);
+ const shareURL=new URL(created.json.url);
+ assert.equal(shareURL.pathname,new URL('preview.php',base).pathname);
+ assert.deepEqual([...shareURL.searchParams.keys()],['token']);
+ const guest={headers:{cookie:''}};
+ const sharedPage=await request(shareURL,guest);
+ assert.equal(sharedPage.status,200,sharedPage.text);
+ assert(!sharedPage.text.includes('Back to library'));
+ assert(!sharedPage.headers['set-cookie']);
+ assert.equal(sharedPage.headers['cache-control'],'private, no-store');
+ const shared=getConfig(sharedPage);
+ assert(shared.shareRemainingMs>604790000&&shared.shareRemainingMs<=604800000);
+ assert.notEqual(shared.profile,getConfig(readerPage).profile);
+ // Query overrides cannot retarget the grant to another book or library.
+ assert.match((await request(shared.url+'&part=0&book=long.txt&library=p-other',guest)).json.html,/Opening text/);
+ assert.equal((await request(shared.url+'&toc=1',guest)).status,200);
+ assert.equal((await request(shared.url+'&asset=cover.png',guest)).headers['content-type'],'image/png');
+ assert.equal((await request(shared.url+'&part=0&asset=cover.png',guest)).status,400);
+ assert.equal((await request(url({s:shareURL.searchParams.get('token')}),guest)).status,404);
+ const badToken=new URL(shareURL), token=shareURL.searchParams.get('token');
+ badToken.searchParams.set('token',(token[0]==='A'?'B':'A')+token.slice(1));
+ assert.equal((await request(badToken,guest)).status,404);
+ assert.equal((await post('up.php',{...shareForm,csrf:'wrong'})).status,403);
+ const privateRequest={action:'privacy',csrf:shareForm.csrf,library:'p-alice',dir,kind:'book',entry:'readable.epub'};
+ assert.equal((await post('up.php',{...privateRequest,visibility:'private'})).status,303);
+ assert.equal((await post('up.php',shareForm)).status,403);
+ assert.equal((await request(shared.url+'&part=0',guest)).status,404);
+ assert.equal((await post('up.php',{...privateRequest,visibility:'normal',confirmed:'1'})).status,303);
+ const txtShare=await post('up.php',{...shareForm,file:'long.txt'});
+ assert.equal(txtShare.status,200);
+ const txtShared=getConfig(await request(txtShare.json.url,guest));
+ assert(Buffer.from((await request(txtShared.url+'&part=0',guest)).json.bytes,'base64').toString().startsWith('回到上次阅读的位置'));
+
+ // Mint a fixture with an elapsed deadline using the installation's test key.
+ const expired=execFileSync(php,['-r',`
+    require $argv[1].'/bootstrap.php';
+    require $argv[1].'/book-share.php';
+    echo sealBookShare(['expires'=>time()-1]);
+ `,app],{encoding:'utf8'});
+ const expiredPage=await request('preview.php?token='+expired,{headers:{cookie:'','accept-language':'zh-CN'}});
+ assert.equal(expiredPage.status,410);
+ assert.match(expiredPage.text,/分享已经失效/);
+ const expiredPart=await request('preview.php?token='+expired+'&part=0',guest);
+ assert.equal(expiredPart.status,410);
+ assert.match(expiredPart.json.error,/has expired/);
+ pass('Single-book reader shares enforce scope, privacy and the seven-day deadline');
  const txtApi=getConfig(await request(previewURL('long.txt'))).url;
  const utf=await request(txtApi+'&part=0');assert.equal(utf.status,200,utf.text.slice(0,400));
  assert(utf.json.total>1000000&&utf.json.next<26000);

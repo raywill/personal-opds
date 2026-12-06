@@ -6,6 +6,7 @@ require __DIR__.'/upload-common.php';
 require __DIR__.'/accounts.php';
 require __DIR__.'/catalogue.php';
 require __DIR__.'/reader-content.php';
+require __DIR__.'/book-share.php';
 
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
@@ -28,31 +29,41 @@ function readerJson(array $data,int $status=200): never {
     exit;
 }
 $back='up.php'; $error=''; $bookName=''; $page=[];
+$shared=isset($_GET['token']);
 $api=isset($_GET['part'])||isset($_GET['asset'])||isset($_GET['toc'])||isset($_GET['source'])||isset($_GET['check']);
 try {
     requireUploadHttps();
     if ($_SERVER['REQUEST_METHOD']!=='GET') reject('Method not allowed.',405);
-    if (!isset($_COOKIE[WEB_SESSION_NAME])) reject('Sign in again.',401);
-    startWebSession();
-    $user=webSessionAccount();
-    $viewer=$user?$_SESSION['account']:'';
-    session_write_close();
-    if (!$user) reject('Sign in again.',401);
-    $id=readerParam('library'); $dir=readerParam('dir'); $bookName=readerParam('book');
-    $row=selectLibrary($id,$viewer,'view');
-    $GLOBALS['opdsInteractiveViewer']=$viewer;
-    lockBookRead();
-    $query=['library'=>$id,'dir'=>$dir];
-    $back='up.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
-    $path=managedBook($dir,$bookName);
-    $stat=stat($path);
+    if ($shared) {
+        $token=readerParam('token');
+        [$grant,$path,$stat]=readBookShare($token);
+        $id=$grant['library'];
+        $bookName=$grant['book'];
+        $viewer='book-share:'.$token;
+        $url='preview.php?token='.$token;
+    } else {
+        if (!isset($_COOKIE[WEB_SESSION_NAME])) reject('Sign in again.',401);
+        startWebSession();
+        $user=webSessionAccount();
+        $viewer=$user?$_SESSION['account']:'';
+        session_write_close();
+        if (!$user) reject('Sign in again.',401);
+        $id=readerParam('library'); $dir=readerParam('dir'); $bookName=readerParam('book');
+        $row=selectLibrary($id,$viewer,'view');
+        $GLOBALS['opdsInteractiveViewer']=$viewer;
+        lockBookRead();
+        $query=['library'=>$id,'dir'=>$dir];
+        $back='up.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+        $path=managedBook($dir,$bookName);
+        $stat=stat($path);
+        $url='preview.php?'.http_build_query($query+['book'=>$bookName],'','&',PHP_QUERY_RFC3986);
+    }
     if (!$stat||$stat['size']<1||$stat['size']>MAX_FILE_SIZE) reject('This file is too large for online reading.',422);
     $version=hash_hmac('sha256',implode(':',[$id,$stat['dev'],$stat['ino'],$stat['size'],$stat['mtime']]),SHARE_KEY);
-    $url='preview.php?'.http_build_query($query+['book'=>$bookName],'','&',PHP_QUERY_RFC3986);
     $format=bookFormat($bookName);
     if (!$format['enabled'] || $format['reader']===null) reject('Online reading is unavailable for this format.',415);
     $client=$format['reader_client'];
-    if ($client!==null) {
+    if ($client!==null && !$shared) {
         // A client renderer needs the original bytes, not just permission to browse.
         if (!in_array('download',libraryPermissions($row,$viewer),true)) reject('Library access denied.',403);
     }
@@ -135,6 +146,11 @@ try {
         'signedOut'=>tr('Sign in again.'),'denied'=>tr('Library access denied.'),
         'changed'=>tr('This book changed. Reopen it from the library.'),
     ];
+    if ($shared) {
+        $page['shareRemainingMs']=max(0,($grant['expires']-microtime(true))*1000);
+        $page['shareExpired']=tr('This book share has expired. Ask the sender for a new link.');
+        $page['unsupported']=tr('This book could not be decoded for online reading.');
+    }
     if ($format['id']==='mobi') $page += [
         // Delivered only to an authorized reader, never stored with the browser cache.
         'tocKey'=>hash_hmac('sha256',json_encode(['reader-toc-v1',$viewer,$version,$clientRevision,uiLanguage()],JSON_THROW_ON_ERROR),SHARE_KEY),
@@ -163,7 +179,7 @@ $title=$bookName!==''?pathinfo($bookName,PATHINFO_FILENAME):tr('Reader');
 </head>
 <body<?=$error?'':' class="immersive-reader"'?>>
 <header class="reader-bar">
- <a class="reader-back" href="<?=re($back)?>"><span aria-hidden="true">‹</span> <?=tr_html('Back to library')?></a>
+ <?php if ($shared): ?><span aria-hidden="true"></span><?php else: ?><a class="reader-back" href="<?=re($back)?>"><span aria-hidden="true">‹</span> <?=tr_html('Back to library')?></a><?php endif; ?>
  <h1 title="<?=re($title)?>"><?=re($title)?></h1>
  <?php if (!$error): ?><button id="controls" type="button" aria-label="<?=tr_html('Reading controls')?>" aria-expanded="false" aria-controls="toolbar">⋯</button><?php endif; ?>
 </header>

@@ -1,6 +1,15 @@
 <?php
 declare(strict_types=1);
 const UI_TRANSLATIONS = array (
+  'Share for online reading' => '分享在线阅读',
+  'Anyone with the link can read this book for 7 days without signing in.' => '持有链接的人可在 7 天内免登录阅读这本书。',
+  'Reading link' => '阅读链接',
+  'Creating link…' => '正在生成链接…',
+  'Could not create the book share. Try again.' => '无法生成分享链接，请重试。',
+  'Private books cannot be shared.' => '仅自己可见的书籍不能分享。',
+  'This book share is unavailable. Ask the sender for a new link.' => '这个书籍分享链接不可用，请向分享者索取新链接。',
+  'This book share has expired. Ask the sender for a new link.' => '分享已经失效，请向分享者索取新链接。',
+  'This book could not be decoded for online reading.' => '无法解析这本书以供在线阅读。',
   'Use a Douban book detail URL, or leave it blank.' => '请使用豆瓣图书详情页地址，或不填写。',
   'Douban links must match the uploaded file positions.' => '豆瓣链接的序号必须对应上传的文件。',
   'Douban' => '豆瓣',

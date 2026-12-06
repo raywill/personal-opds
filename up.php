@@ -6,6 +6,7 @@ require __DIR__.'/upload-common.php';
 require __DIR__.'/accounts.php';
 require __DIR__.'/catalogue.php';
 require __DIR__.'/agent-skill.php';
+require __DIR__.'/book-share.php';
 
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
@@ -159,7 +160,7 @@ try {
             }
         } else {
             $required=[
-                'upload'=>'web_upload','folder'=>'folder','share'=>'share','revoke'=>'share','rename'=>'organize',
+                'upload'=>'web_upload','folder'=>'folder','share'=>'share','book_share'=>'share','revoke'=>'share','rename'=>'organize',
                 'move'=>'organize','delete'=>'delete','privacy'=>'settings','agent_setup'=>'agent_upload','agent_revoke'=>'agent_upload',
                 'legacy_token_revoke'=>'settings','member_invite'=>'members','member_edit'=>'members','member_remove'=>'members','member_cancel'=>'members','managed_token_revoke'=>'tokens',
                 'library_rename'=>'settings','library_archive'=>'settings',
@@ -184,6 +185,11 @@ try {
                     }));
                     if (($_SERVER['HTTP_ACCEPT']??'')==='application/json') jsonResponse(['success'=>true,'message'=>tr('Folder ready.'),'folder'=>$new]);
                     $_SESSION['notice']='Folder ready.'; go($new);
+                case 'book_share':
+                    $name=field('file',$_POST);
+                    lockBookRead();
+                    $shareUrl=uploadCommit(static fn()=>issueBookShare($dir,$name));
+                    jsonResponse(['success'=>true,'url'=>$shareUrl]);
                 case 'share':
                 case 'revoke':
                     withBookWrite(static fn()=>uploadCommit(static fn()=>manageShare($dir,$action==='revoke')));
@@ -250,7 +256,7 @@ try {
         $preview=isset($permissions['share'])&&($_GET['preview']??'')==='1'&&$dir!==''&&!folderPrivate($dir);
     }
 } catch (Throwable $e) {
-    if ($action==='agent_setup') jsonResponse(['success'=>false,'message'=>publicError($e)],$e instanceof RequestError?$e->getCode():500);
+    if (in_array($action,['agent_setup','book_share'],true)) jsonResponse(['success'=>false,'message'=>publicError($e)],$e instanceof RequestError?$e->getCode():500);
     $status=$e instanceof RequestError?$e->getCode():($e instanceof AccountStorageError?503:500);
     if ($action==='folder' && ($_SERVER['HTTP_ACCEPT']??'')==='application/json')
         jsonResponse(['success'=>false,'message'=>publicError($e)],$status);
@@ -645,9 +651,11 @@ if ($preview) {
    <span aria-hidden="true" class="book-icon <?=h($format['badge'])?>"><?=h($format['label'])?></span>
    <div class="book-info"><div class="book-title-line"><?php if ($canRead): ?><a class="book-name" href="<?=h($read)?>" title="<?=h($name)?>"><?=h($title)?></a><?php else: ?><span class="book-name" title="<?=h($name)?>"><?=h($title)?></span><?php endif; ?><?php if ($currentPrivate || $bookPrivate) echo privacyBadge($currentPrivate); ?></div><small><span><?=h(fileSizeLabel($size))?></span><?php if ($douban!==null): ?><a class="book-source" href="<?=h($douban)?>" target="_blank" rel="noopener noreferrer" aria-label="<?=tr_html('Douban book details (opens in a new tab)')?>" title="<?=tr_html('Douban')?>"><span class="book-source-icon" aria-hidden="true">豆</span></a><?php endif; ?></small></div>
    <?php if (isset($permissions['download'])): ?><a class="button icon-button" href="<?=h($download)?>" title="<?=tr_html('Download')?>" aria-label="<?=h(sprintf(tr('Download %s'),$name))?>"><?=icon('download')?></a><?php endif; ?>
-   <?php if (isset($permissions['organize'])||isset($permissions['delete'])): ?><details class="book-menu">
+   <?php $canShareBook=$canRead && isset($permissions['share']) && !$currentPrivate && !$bookPrivate; ?>
+   <?php if ($canShareBook||isset($permissions['organize'])||isset($permissions['delete'])): ?><details class="book-menu">
     <summary class="button icon-button" aria-label="<?=h(sprintf(tr('More actions for %s'),$name))?>"><?=icon('more')?></summary>
     <div class="book-actions">
+     <?php if ($canShareBook): ?><form action="up.php" method="post" data-book-share><?php hidden($csrf,'book_share',$dir);?><input type="hidden" name="file" value="<?=h($name)?>"><button><?=tr_html('Share for online reading')?></button></form><?php endif; ?>
      <?php if ($isOwner && !$currentPrivate) privacyAction($csrf,'book',$dir,$name,$bookPrivate); ?>
      <?php if (isset($permissions['organize'])): ?><button type="button" data-book-rename="<?=h($name)?>" data-book-stem="<?=h($title)?>" data-book-extension="<?=h('.'.pathinfo($name,PATHINFO_EXTENSION))?>"><?=tr_html('Rename')?></button>
      <?php if ($directories): ?><button type="button" data-book-move="<?=h($name)?>"><?=tr_html('Move')?></button><?php endif;?><?php endif; ?>
@@ -671,6 +679,18 @@ if ($preview) {
  <?php folderNav($directories,$dir,$statuses,$libraryName); ?>
  <?php if (isset($permissions['folder'])): ?><form class="folder-form actions" method="post" action="up.php"><?php hidden($csrf,'folder',$dir);?><input name="folder" aria-label="<?=tr_html('New folder name')?>" placeholder="<?=tr_html('New folder name')?>" required maxlength="240"><button class="primary"><?=tr_html('New folder')?></button></form><?php endif; ?>
 </dialog><?php endif; ?>
+<?php if (isset($permissions['share'])): ?>
+<dialog id="book-share-dialog" class="sheet" aria-labelledby="book-share-title" data-failed="<?=tr_html('Could not create the book share. Try again.')?>">
+ <div class="bar dialog-head"><h2 id="book-share-title"><?=tr_html('Share for online reading')?></h2><button type="button" class="icon-button dialog-close" aria-label="<?=tr_html('Close')?>"><?=icon('close')?></button></div>
+ <p><?=tr_html('Anyone with the link can read this book for 7 days without signing in.')?></p>
+ <p id="book-share-status" role="status"></p>
+ <div class="copy-row" id="book-share-result" hidden>
+  <label><?=tr_html('Reading link')?><input class="share-link" readonly></label>
+  <button type="button" class="primary" data-copy-url><?=tr_html('Copy URL')?></button>
+  <span class="copy-result" role="status" data-copied="<?=tr_html('Copied')?>" data-manual="<?=tr_html('Copy failed. Select and copy the link manually.')?>"></span>
+ </div>
+</dialog>
+<?php endif; ?>
 <?php if ($dir!=='' && !$currentPrivate && isset($permissions['share'])): ?>
 <dialog id="share-dialog" class="sheet" aria-labelledby="share-dialog-title" <?=$preview?'data-show':''?>>
  <div class="bar dialog-head"><h2 id="share-dialog-title"><?=tr_html('Subscription share')?></h2><button type="button" class="icon-button dialog-close" aria-label="<?=tr_html('Close')?>"><?=icon('close')?></button></div>
@@ -739,6 +759,35 @@ const accountButton=accountMenu?.querySelector('summary');
 const toolsDialog=document.querySelector('#tools-dialog');
 let toolsTrigger;
 const shareDialog=document.querySelector('#share-dialog');
+const bookShareDialog=document.querySelector('#book-share-dialog');
+let bookShareRequest;
+bookShareDialog?.addEventListener('close',()=>{if(!bookShareDialog.open)bookShareRequest?.abort();});
+document.addEventListener('submit',async e=>{
+ const form=e.target;
+ if(!form.matches('form[data-book-share]'))return;
+ e.preventDefault();
+ const shareStatus=document.querySelector('#book-share-status'), result=document.querySelector('#book-share-result');
+ const input=result.querySelector('input');
+ bookShareRequest?.abort();
+ const request=new AbortController();
+ bookShareRequest=request;
+ form.closest('details').open=false;
+ input.value='';result.hidden=true;result.querySelector('.copy-result').textContent='';
+ shareStatus.textContent=<?=json_encode(tr('Creating link…'),JSON_HEX_TAG|JSON_THROW_ON_ERROR)?>;
+ bookShareDialog.showModal();
+ try{
+  const response=await fetch(form.action,{method:'POST',body:new URLSearchParams(new FormData(form)),signal:request.signal});
+  const data=await response.json().catch(()=>null);
+  if(request.signal.aborted)return;
+  if(!response.ok||!data?.success){
+   shareStatus.textContent=data?.message||bookShareDialog.dataset.failed;return;
+  }
+  input.value=data.url;result.hidden=false;shareStatus.textContent='';
+  result.querySelector('button').focus();
+ }catch{
+  if(!request.signal.aborted)shareStatus.textContent=bookShareDialog.dataset.failed;
+ }
+});
 const uploadDialog=document.querySelector('#upload-dialog');
 const moveDialog=document.querySelector('#move-dialog');
 const renameDialog=document.querySelector('#rename-dialog');
